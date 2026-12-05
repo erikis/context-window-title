@@ -40,6 +40,7 @@ export default class ContextButton extends PanelMenu.Button {
         this._focusWindow = null;
         this._focusApp = null;
         this._updateNewInTimeout = null;
+        this._updateWatchdogId = null;
         this._longPressTimeout = null;
         this._longPressHandled = false;
 
@@ -162,6 +163,7 @@ export default class ContextButton extends PanelMenu.Button {
             GLib.source_remove(this._longPressTimeout);
             this._longPressTimeout = null;
         }
+        this.#clearUpdateWatchdog();
 
         // Signals connected using connectObject() will be automatically disconnected when
         // the object (this) is destroyed. See gnome-shell's js/misc/signalTracker.js.
@@ -502,6 +504,7 @@ export default class ContextButton extends PanelMenu.Button {
         this._windowMenu?.removeAll();
         if (this.#updatePrepare(isInit)) {
             this._isUpdating = true;
+            this.#armUpdateWatchdog();
             this.#updateOldOut(isQuick);
         }
     }
@@ -720,6 +723,50 @@ export default class ContextButton extends PanelMenu.Button {
                 }
             },
         });
+    }
+
+    #armUpdateWatchdog() {
+        this.#clearUpdateWatchdog();
+
+        // An update is completed by a fade-out/fade-in animation whose
+        // onComplete callback resets _isUpdating. If that callback is never
+        // called (for example because the transition was cancelled), or if
+        // the update chain throws before reaching it, _isUpdating would stay
+        // true and every later focus change would be discarded. Retry from
+        // the current state if the update has not finished in time.
+        const easeTime = Number.isFinite(this._easeTime) ? this._easeTime : 100;
+        const delay = Math.max(1500, easeTime * 3 + 1000);
+        this._updateWatchdogId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            delay,
+            () => {
+                this._updateWatchdogId = null;
+                if (!this._isUpdating) {
+                    return GLib.SOURCE_REMOVE;
+                }
+                this._isUpdating = false;
+                this._isDirty = false;
+                // Drop an icon left over from an interrupted fade-out so
+                // repeated retries cannot accumulate children in the box.
+                if (this._newIcon) {
+                    this._box.remove_child(this._newIcon);
+                    this._newIcon.destroy();
+                    this._newIcon = null;
+                }
+                // Reset so that #update() cannot bail out on an unchanged
+                // focus window.
+                this._focusWindow = null;
+                this.#update();
+                return GLib.SOURCE_REMOVE;
+            }
+        );
+    }
+
+    #clearUpdateWatchdog() {
+        if (this._updateWatchdogId !== null) {
+            GLib.source_remove(this._updateWatchdogId);
+            this._updateWatchdogId = null;
+        }
     }
 
     #tempFixTitleWidth() {
