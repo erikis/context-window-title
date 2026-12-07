@@ -464,10 +464,10 @@ export default class ContextButton extends PanelMenu.Button {
             this._connectedTracker?.disconnectObject(this);
             this._connectedTracker = null;
         }
-        this.#update(true);
+        this.#update(true, true, true);
     }
 
-    #update(isInit = false, isQuick = false) {
+    #update(isInit = false, isQuickOut = false, isQuickIn = false) {
         if (this._isUpdating) {
             this._isDirty = true;
             return;
@@ -503,7 +503,7 @@ export default class ContextButton extends PanelMenu.Button {
         if (this.#updatePrepare(isInit)) {
             if (this.mapped) {
                 this._isUpdating = true;
-                this.#updateOldOut(isQuick);
+                this.#updateOldOut(isQuickOut, isQuickIn);
             } else {
                 // Don't continue the update yet if the button is unmapped, probably
                 // because the panel is hidden (e.g., by the Hide Top Bar extension)
@@ -553,7 +553,7 @@ export default class ContextButton extends PanelMenu.Button {
         return this._newIcon !== null;
     }
 
-    #updateOldOut(isQuick) {
+    #updateOldOut(isQuickOut, isQuickIn) {
         // Manually unset hover state, so that the button won't blink as update is finished
         // if the mouse pointer is then outside, due to a now smaller button. Remember current
         // hover state (to be set to false elsewhere if the pointer leaving is detected), so it
@@ -565,9 +565,9 @@ export default class ContextButton extends PanelMenu.Button {
 
         // If ease time is going to be zero, and the button isn't going to be hidden,
         // skip ahead in order to avoid flicker (was noticeable when switching workspaces)
-        if (isQuick || this._easeTime === 0) {
+        if (isQuickOut || this._easeTime === 0) {
             if (this._focusWindow !== null || this._isContextButton) {
-                this.#updateDo();
+                this.#updateDo(isQuickIn);
                 return;
             }
         }
@@ -585,13 +585,13 @@ export default class ContextButton extends PanelMenu.Button {
         this.ease({
             opacity: 0,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            duration: isQuick ? 0 : this._easeTime,
+            duration: isQuickOut ? 0 : this._easeTime,
             onStopped: (isFinished) => {
                 if (isTempFixedWidth) {
                     this._title.set_width(this._titleWidth);
                 }
                 if (isFinished) {
-                    this.#updateDo();
+                    this.#updateDo(isQuickIn);
                 } else {
                     this._isUpdating = false;
                     this._isDirty = true;
@@ -600,7 +600,7 @@ export default class ContextButton extends PanelMenu.Button {
         });
     }
 
-    #updateDo() {
+    #updateDo(isQuickIn) {
         if (this._newIcon) {
             this._icon.destroy();
             this._icon = this._newIcon;
@@ -678,7 +678,7 @@ export default class ContextButton extends PanelMenu.Button {
                 () => {
                     removeUpdateNewInTimeout();
                     if (this.mapped) {
-                        this.#updateNewIn();
+                        this.#updateNewIn(isQuickIn);
                     } else {
                         this._isUpdating = false;
                         this._isDirty = true;
@@ -719,11 +719,11 @@ export default class ContextButton extends PanelMenu.Button {
         }
     }
 
-    #updateNewIn() {
+    #updateNewIn(isQuickIn) {
         let isTempFixedWidth = this.#tempFixTitleWidth();
         this.ease({
             opacity: 255,
-            duration: this._easeTime,
+            duration: isQuickIn ? 0 : this._easeTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onStopped: (isFinished) => {
                 if (isTempFixedWidth) {
@@ -1305,7 +1305,7 @@ export default class ContextButton extends PanelMenu.Button {
     vfunc_map() {
         this._superVFunc('vfunc_map');
         if (this._isDirty) {
-            this.#update(true, true);
+            this.#update(true, true, true);
         }
     }
 }
