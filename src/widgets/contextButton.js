@@ -501,13 +501,20 @@ export default class ContextButton extends PanelMenu.Button {
 
         this._windowMenu?.removeAll();
         if (this.#updatePrepare(isInit)) {
-            this._isUpdating = true;
-            this.#updateOldOut(isQuick);
+            if (this.mapped) {
+                this._isUpdating = true;
+                this.#updateOldOut(isQuick);
+            } else {
+                // Don't continue the update yet if the button is unmapped, probably
+                // because the panel is hidden (e.g., by the Hide Top Bar extension)
+                this._isDirty = true;
+            }
         }
     }
 
     #updatePrepare(isInit) {
         if (isInit || this._isWindowButton || this._isTitleButton) {
+            this._newIcon?.destroy();
             this._newIcon = new St.Icon({
                 fallback_gicon: this._fallbackIcon,
                 icon_size: this._iconSize,
@@ -579,18 +586,22 @@ export default class ContextButton extends PanelMenu.Button {
             opacity: 0,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             duration: isQuick ? 0 : this._easeTime,
-            onComplete: () => {
+            onStopped: (isFinished) => {
                 if (isTempFixedWidth) {
                     this._title.set_width(this._titleWidth);
                 }
-                this.#updateDo();
+                if (isFinished) {
+                    this.#updateDo();
+                } else {
+                    this._isUpdating = false;
+                    this._isDirty = true;
+                }
             },
         });
     }
 
     #updateDo() {
         if (this._newIcon) {
-            this._box.remove_child(this._icon);
             this._icon.destroy();
             this._icon = this._newIcon;
             this._newIcon = null;
@@ -666,7 +677,12 @@ export default class ContextButton extends PanelMenu.Button {
                 0,
                 () => {
                     removeUpdateNewInTimeout();
-                    this.#updateNewIn();
+                    if (this.mapped) {
+                        this.#updateNewIn();
+                    } else {
+                        this._isUpdating = false;
+                        this._isDirty = true;
+                    }
                     return GLib.SOURCE_REMOVE;
                 }
             );
@@ -709,14 +725,18 @@ export default class ContextButton extends PanelMenu.Button {
             opacity: 255,
             duration: this._easeTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => {
+            onStopped: (isFinished) => {
                 if (isTempFixedWidth) {
                     this._title.set_width(this._titleWidth);
                 }
                 this._isUpdating = false;
-                if (this._isDirty) {
-                    // Start again if state has become old in the meantime
-                    this.#update();
+                if (isFinished) {
+                    if (this._isDirty) {
+                        // Start another update if the state has become stale
+                        this.#update();
+                    }
+                } else {
+                    this._isDirty = true;
                 }
             },
         });
@@ -1280,5 +1300,12 @@ export default class ContextButton extends PanelMenu.Button {
         // Necessary to override implementation by PanelMenu.Button
         // which exists in pre GNOME 49
         return Clutter.EVENT_PROPAGATE;
+    }
+
+    vfunc_map() {
+        this._superVFunc('vfunc_map');
+        if (this._isDirty) {
+            this.#update(true, true);
+        }
     }
 }
