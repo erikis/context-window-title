@@ -177,6 +177,7 @@ export default class ContextButton extends PanelMenu.Button {
         this._connectedTracker = null;
         this._connectedShowAppsButton = null;
         this._connectedOverview = null;
+        this._connectedWindow = null;
         this._focusWindow = null;
         this._focusApp = null;
 
@@ -493,8 +494,6 @@ export default class ContextButton extends PanelMenu.Button {
         // Used for 'hiding' and 'showing'
         this._connectedOverview?.disconnectObject(this);
         this._connectedOverview = null;
-        // Used for 'notify::title'
-        this._focusWindow?.disconnectObject(this);
         // Only set _focusWindow to non-null if window/title functionality enabled
         this._focusWindow =
             this._isWindowButton || this._isTitleButton ? focusWindow : null;
@@ -565,8 +564,14 @@ export default class ContextButton extends PanelMenu.Button {
 
         // If ease time is going to be zero, and the button isn't going to be hidden,
         // skip ahead in order to avoid flicker (was noticeable when switching workspaces)
+        const disconnectWindow = () => {
+            // Used for 'notify::title'
+            this._connectedWindow?.disconnectObject(this);
+            this._connectedWindow = null;
+        };
         if (isQuickOut || this._easeTime === 0) {
             if (this._focusWindow !== null || this._isContextButton) {
+                disconnectWindow();
                 this.#updateDo(isQuickIn);
                 return;
             }
@@ -590,6 +595,7 @@ export default class ContextButton extends PanelMenu.Button {
                 if (isTempFixedWidth) {
                     this._title.set_width(this._titleWidth);
                 }
+                disconnectWindow();
                 if (isFinished) {
                     this.#updateDo(isQuickIn);
                 } else {
@@ -615,16 +621,22 @@ export default class ContextButton extends PanelMenu.Button {
             // Start over instead of continuing with old state
             this.#update(false, true);
         } else {
-            this._updateTitle();
+            this._connectedWindow = this._focusWindow;
+            this._updateTitle(); // Might use this._connectedWindow
             // If window/title functionality
             if (this._focusWindow !== null) {
-                if (this._isTitleButton) {
-                    this._focusWindow.connectObject(
+                if (
+                    this._isTitleButton &&
+                    this._titleType === Values.ButtonTitleType.WINDOW
+                ) {
+                    this._connectedWindow.connectObject(
                         'notify::title',
                         () => this._updateTitle(),
                         GObject.ConnectFlags.AFTER,
                         this
                     );
+                } else {
+                    this._connectedWindow = null; // Connecting wasn't necessary
                 }
             }
             // If context functionality (AND not window/title functionality unless a
@@ -761,7 +773,7 @@ export default class ContextButton extends PanelMenu.Button {
         if (this._isTitleButton) {
             switch (this._titleType) {
                 case Values.ButtonTitleType.WINDOW:
-                    title = this._focusWindow?.get_title();
+                    title = this._connectedWindow?.get_title();
                     break;
                 case Values.ButtonTitleType.APP:
                     title = this._focusApp?.get_name();
