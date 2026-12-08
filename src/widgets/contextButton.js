@@ -177,6 +177,7 @@ export default class ContextButton extends PanelMenu.Button {
         this._connectedTracker = null;
         this._connectedShowAppsButton = null;
         this._connectedOverview = null;
+        this._connectedWindow = null;
         this._focusWindow = null;
         this._focusApp = null;
 
@@ -464,10 +465,10 @@ export default class ContextButton extends PanelMenu.Button {
             this._connectedTracker?.disconnectObject(this);
             this._connectedTracker = null;
         }
-        this.#update(true);
+        this.#update(true, true, true);
     }
 
-    #update(isInit = false, isQuick = false) {
+    #update(isInit = false, isQuickOut = false, isQuickIn = false) {
         if (this._isUpdating) {
             this._isDirty = true;
             return;
@@ -493,21 +494,26 @@ export default class ContextButton extends PanelMenu.Button {
         // Used for 'hiding' and 'showing'
         this._connectedOverview?.disconnectObject(this);
         this._connectedOverview = null;
-        // Used for 'notify::title'
-        this._focusWindow?.disconnectObject(this);
         // Only set _focusWindow to non-null if window/title functionality enabled
         this._focusWindow =
             this._isWindowButton || this._isTitleButton ? focusWindow : null;
 
         this._windowMenu?.removeAll();
         if (this.#updatePrepare(isInit)) {
-            this._isUpdating = true;
-            this.#updateOldOut(isQuick);
+            if (this.mapped) {
+                this._isUpdating = true;
+                this.#updateOldOut(isQuickOut, isQuickIn);
+            } else {
+                // Don't continue the update yet if the button is unmapped, probably
+                // because the panel is hidden (e.g., by the Hide Top Bar extension)
+                this._isDirty = true;
+            }
         }
     }
 
     #updatePrepare(isInit) {
         if (isInit || this._isWindowButton || this._isTitleButton) {
+            this._newIcon?.destroy();
             this._newIcon = new St.Icon({
                 fallback_gicon: this._fallbackIcon,
                 icon_size: this._iconSize,
@@ -546,7 +552,7 @@ export default class ContextButton extends PanelMenu.Button {
         return this._newIcon !== null;
     }
 
-    #updateOldOut(isQuick) {
+    #updateOldOut(isQuickOut, isQuickIn) {
         // Manually unset hover state, so that the button won't blink as update is finished
         // if the mouse pointer is then outside, due to a now smaller button. Remember current
         // hover state (to be set to false elsewhere if the pointer leaving is detected), so it
@@ -558,9 +564,15 @@ export default class ContextButton extends PanelMenu.Button {
 
         // If ease time is going to be zero, and the button isn't going to be hidden,
         // skip ahead in order to avoid flicker (was noticeable when switching workspaces)
-        if (isQuick || this._easeTime === 0) {
+        const disconnectWindow = () => {
+            // Used for 'notify::title'
+            this._connectedWindow?.disconnectObject(this);
+            this._connectedWindow = null;
+        };
+        if (isQuickOut || this._easeTime === 0) {
             if (this._focusWindow !== null || this._isContextButton) {
-                this.#updateDo();
+                disconnectWindow();
+                this.#updateDo(isQuickIn);
                 return;
             }
         }
@@ -578,19 +590,24 @@ export default class ContextButton extends PanelMenu.Button {
         this.ease({
             opacity: 0,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            duration: isQuick ? 0 : this._easeTime,
-            onComplete: () => {
+            duration: isQuickOut ? 0 : this._easeTime,
+            onStopped: (isFinished) => {
                 if (isTempFixedWidth) {
                     this._title.set_width(this._titleWidth);
                 }
-                this.#updateDo();
+                disconnectWindow();
+                if (isFinished) {
+                    this.#updateDo(isQuickIn);
+                } else {
+                    this._isUpdating = false;
+                    this._isDirty = true;
+                }
             },
         });
     }
 
-    #updateDo() {
+    #updateDo(isQuickIn) {
         if (this._newIcon) {
-            this._box.remove_child(this._icon);
             this._icon.destroy();
             this._icon = this._newIcon;
             this._newIcon = null;
@@ -604,16 +621,22 @@ export default class ContextButton extends PanelMenu.Button {
             // Start over instead of continuing with old state
             this.#update(false, true);
         } else {
-            this._updateTitle();
+            this._connectedWindow = this._focusWindow;
+            this._updateTitle(); // Might use this._connectedWindow
             // If window/title functionality
             if (this._focusWindow !== null) {
-                if (this._isTitleButton) {
-                    this._focusWindow.connectObject(
+                if (
+                    this._isTitleButton &&
+                    this._titleType === Values.ButtonTitleType.WINDOW
+                ) {
+                    this._connectedWindow.connectObject(
                         'notify::title',
                         () => this._updateTitle(),
                         GObject.ConnectFlags.AFTER,
                         this
                     );
+                } else {
+                    this._connectedWindow = null; // Connecting wasn't necessary
                 }
             }
             // If context functionality (AND not window/title functionality unless a
@@ -666,7 +689,12 @@ export default class ContextButton extends PanelMenu.Button {
                 0,
                 () => {
                     removeUpdateNewInTimeout();
-                    this.#updateNewIn();
+                    if (this.mapped) {
+                        this.#updateNewIn(isQuickIn);
+                    } else {
+                        this._isUpdating = false;
+                        this._isDirty = true;
+                    }
                     return GLib.SOURCE_REMOVE;
                 }
             );
@@ -703,20 +731,24 @@ export default class ContextButton extends PanelMenu.Button {
         }
     }
 
-    #updateNewIn() {
+    #updateNewIn(isQuickIn) {
         let isTempFixedWidth = this.#tempFixTitleWidth();
         this.ease({
             opacity: 255,
-            duration: this._easeTime,
+            duration: isQuickIn ? 0 : this._easeTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => {
+            onStopped: (isFinished) => {
                 if (isTempFixedWidth) {
                     this._title.set_width(this._titleWidth);
                 }
                 this._isUpdating = false;
-                if (this._isDirty) {
-                    // Start again if state has become old in the meantime
-                    this.#update();
+                if (isFinished) {
+                    if (this._isDirty) {
+                        // Start another update if the state has become stale
+                        this.#update();
+                    }
+                } else {
+                    this._isDirty = true;
                 }
             },
         });
@@ -741,7 +773,7 @@ export default class ContextButton extends PanelMenu.Button {
         if (this._isTitleButton) {
             switch (this._titleType) {
                 case Values.ButtonTitleType.WINDOW:
-                    title = this._focusWindow?.get_title();
+                    title = this._connectedWindow?.get_title();
                     break;
                 case Values.ButtonTitleType.APP:
                     title = this._focusApp?.get_name();
@@ -1280,5 +1312,12 @@ export default class ContextButton extends PanelMenu.Button {
         // Necessary to override implementation by PanelMenu.Button
         // which exists in pre GNOME 49
         return Clutter.EVENT_PROPAGATE;
+    }
+
+    vfunc_map() {
+        this._superVFunc('vfunc_map');
+        if (this._isDirty) {
+            this.#update(true, true, true);
+        }
     }
 }
