@@ -27,8 +27,8 @@ export default class ContextButton extends PanelMenu.Button {
         GObject.registerClass(this);
     }
 
-    _init() {
-        super._init(0, null, true); // true for dontCreateMenu
+    constructor() {
+        super(0, null, true); // true for dontCreateMenu
 
         this._isContextButton = false;
         this._isWindowButton = false;
