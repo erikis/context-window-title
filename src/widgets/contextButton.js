@@ -450,6 +450,7 @@ export default class ContextButton extends PanelMenu.Button {
                             if (focusApp && focusApp !== this._focusApp) {
                                 // Force update even if the focused window hasn't changed
                                 // (e.g., LibreOffice launcher switching to Writer)
+                                this.#disconnectWindow(); // Avoid immediate update of title
                                 this.#update(true);
                             }
                         }
@@ -564,14 +565,9 @@ export default class ContextButton extends PanelMenu.Button {
 
         // If ease time is going to be zero, and the button isn't going to be hidden,
         // skip ahead in order to avoid flicker (was noticeable when switching workspaces)
-        const disconnectWindow = () => {
-            // Used for 'notify::title'
-            this._connectedWindow?.disconnectObject(this);
-            this._connectedWindow = null;
-        };
         if (isQuickOut || this._easeTime === 0) {
             if (this._focusWindow !== null || this._isContextButton) {
-                disconnectWindow();
+                this.#disconnectWindow();
                 this.#updateDo(isQuickIn);
                 return;
             }
@@ -595,7 +591,7 @@ export default class ContextButton extends PanelMenu.Button {
                 if (isTempFixedWidth) {
                     this._title.set_width(this._titleWidth);
                 }
-                disconnectWindow();
+                this.#disconnectWindow();
                 if (isFinished) {
                     this.#updateDo(isQuickIn);
                 } else {
@@ -604,6 +600,12 @@ export default class ContextButton extends PanelMenu.Button {
                 }
             },
         });
+    }
+
+    #disconnectWindow() {
+        // Used for 'notify::title'
+        this._connectedWindow?.disconnectObject(this);
+        this._connectedWindow = null;
     }
 
     #updateDo(isQuickIn) {
