@@ -37,9 +37,10 @@ export default class ContextButton extends PanelMenu.Button {
         this._isDirty = false;
         this._isHover = false;
         this._isActuallyApps = false;
+        this._isTempFixedTitleWidth = false;
         this._focusWindow = null;
         this._focusApp = null;
-        this._updateNewInTimeout = null;
+        this._updateTitleTimeout = null;
         this._longPressTimeout = null;
         this._longPressHandled = false;
 
@@ -154,9 +155,9 @@ export default class ContextButton extends PanelMenu.Button {
 
     destroy() {
         // Remove any timeouts that might be running
-        if (this._updateNewInTimeout !== null) {
-            GLib.source_remove(this._updateNewInTimeout);
-            this._updateNewInTimeout = null;
+        if (this._updateTitleTimeout !== null) {
+            GLib.source_remove(this._updateTitleTimeout);
+            this._updateTitleTimeout = null;
         }
         if (this._longPressTimeout !== null) {
             GLib.source_remove(this._longPressTimeout);
@@ -572,6 +573,7 @@ export default class ContextButton extends PanelMenu.Button {
             }
         }
 
+        // gnome-shell #8441 workaround:
         // When switching workspaces, the workspace indicator varies in size throughout its
         // animation, causing the context button to tremble. If the the title is too long
         // and therefore ellipsized, sometimes the character from which it is ellipsized
@@ -579,7 +581,7 @@ export default class ContextButton extends PanelMenu.Button {
         // As this is slightly distracting, temporarily use a fixed width for the title.
         // Note that this can't be limited to when Main.wm._switchInProgress is true
         // because it is false when switching workspaces in the overview.
-        let isTempFixedWidth = this.#tempFixTitleWidth();
+        this.#tempFixTitleWidth();
 
         // The initial fade-out also gives time to finish pre-loading the new icon
         this.ease({
@@ -587,9 +589,7 @@ export default class ContextButton extends PanelMenu.Button {
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             duration: isQuickOut ? 0 : this._easeTime,
             onStopped: (isFinished) => {
-                if (isTempFixedWidth) {
-                    this._title.set_width(this._titleWidth);
-                }
+                this.#unsetTempFixTitleWidth();
                 this.#disconnectWindow();
                 if (isFinished) {
                     this.#updateDo(isQuickIn);
@@ -677,28 +677,12 @@ export default class ContextButton extends PanelMenu.Button {
             if (this._isHover) {
                 this.hover = true;
             }
-            // Give a moment for widths to be calculated
-            const removeUpdateNewInTimeout = () => {
-                if (this._updateNewInTimeout !== null) {
-                    GLib.source_remove(this._updateNewInTimeout);
-                    this._updateNewInTimeout = null;
-                }
-            };
-            removeUpdateNewInTimeout();
-            this._updateNewInTimeout = GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT,
-                0,
-                () => {
-                    removeUpdateNewInTimeout();
-                    if (this.mapped) {
-                        this.#updateNewIn(isQuickIn);
-                    } else {
-                        this._isUpdating = false;
-                        this._isDirty = true;
-                    }
-                    return GLib.SOURCE_REMOVE;
-                }
-            );
+            if (this.mapped) {
+                this.#updateNewIn(isQuickIn);
+            } else {
+                this._isUpdating = false;
+                this._isDirty = true;
+            }
         }
     }
 
@@ -733,15 +717,13 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     #updateNewIn(isQuickIn) {
-        let isTempFixedWidth = this.#tempFixTitleWidth();
+        this.#tempFixTitleWidth();
         this.ease({
             opacity: 255,
             duration: isQuickIn ? 0 : this._easeTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onStopped: (isFinished) => {
-                if (isTempFixedWidth) {
-                    this._title.set_width(this._titleWidth);
-                }
+                this.#unsetTempFixTitleWidth();
                 this._isUpdating = false;
                 if (isFinished) {
                     if (this._isDirty) {
@@ -756,6 +738,9 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     #tempFixTitleWidth() {
+        if (this._isTempFixedTitleWidth) {
+            return;
+        }
         if (this._titleWidth < 0) {
             let titleWidth = this._title.get_width();
             let preferredWidth = this._title.get_preferred_width(
@@ -763,10 +748,18 @@ export default class ContextButton extends PanelMenu.Button {
             )[1];
             if (preferredWidth > titleWidth) {
                 this._title.set_width(titleWidth);
-                return true;
+                this._isTempFixedTitleWidth = true;
+                return;
             }
         }
-        return false;
+        this._isTempFixedTitleWidth = false;
+    }
+
+    #unsetTempFixTitleWidth() {
+        if (this._isTempFixedTitleWidth) {
+            this._title.set_width(this._titleWidth);
+            this._isTempFixedTitleWidth = false;
+        }
     }
 
     _updateTitle() {
@@ -799,6 +792,27 @@ export default class ContextButton extends PanelMenu.Button {
             // as indication that there is an app menu
             this.accessible_name = this._focusApp?.get_name() || '';
         }
+
+        // Give a moment for widths to be calculated
+        const removeUpdateTitleTimeout = () => {
+            if (this._updateTitleTimeout !== null) {
+                GLib.source_remove(this._updateTitleTimeout);
+                this._updateTitleTimeout = null;
+            }
+        };
+        removeUpdateTitleTimeout();
+        this._updateTitleTimeout = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            0,
+            () => {
+                removeUpdateTitleTimeout();
+                // If this is during easing out/in, do special handling of ellipsized title
+                if (this._isUpdating) {
+                    this.#tempFixTitleWidth();
+                }
+                return GLib.SOURCE_REMOVE;
+            }
+        );
     }
 
     _updateContextIcon() {
