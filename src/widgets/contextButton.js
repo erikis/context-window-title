@@ -555,12 +555,11 @@ export default class ContextButton extends PanelMenu.Button {
 
     #updateOldOut(isQuickOut, isQuickIn) {
         // Manually unset hover state, so that the button won't blink as update is finished
-        // if the mouse pointer is then outside, due to a now smaller button. Remember current
-        // hover state (to be set to false elsewhere if the pointer leaving is detected), so it
+        // if the mouse pointer is then outside, due to a now smaller button. vfunc_enter and
+        // vfunc_leave keep track of the pointer entering/leaving the button, so that hover state
         // can be restored if the mouse pointer is still within the button as update is finished.
         // Ideally sync_hover() would work, but in GNOME 49+ it seems to have an implementation
         // which not fully handles the pointer leaving while a mouse button is pressed.
-        this._isHover = this.hover;
         this.hover = false;
 
         // If ease time is going to be zero, and the button isn't going to be hidden,
