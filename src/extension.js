@@ -74,7 +74,10 @@ export default class ContextExtension extends Extension {
             this.#isLogging = this.#settings.get_boolean('allow-log');
         }
         if (!this.#defaults) {
-            this.#defaults = new Defaults();
+            this.#defaults = new Defaults(
+                Clutter.get_default_text_direction() ===
+                    Clutter.TextDirection.RTL
+            );
         }
         this.#injectionManager = new InjectionManager();
         this.#onSessionMode(); // This will initialize everything
