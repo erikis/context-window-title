@@ -15,6 +15,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * SPDX-FileCopyrightText: Copyright (c) 2026 Erik Isaksson
  */
+import Gtk from 'gi://Gtk';
+
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import AdvancedPreferences from './preferences/advanced.js';
@@ -27,7 +29,9 @@ export default class ContextPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const metadata = this.metadata;
         const settings = this.getSettings();
-        const defaults = new Defaults();
+        const defaults = new Defaults(
+            Gtk.get_locale_direction() === Gtk.TextDirection.RTL
+        );
         addIconsToSearchPath(window, this.dir);
 
         const params = { window, metadata, settings, defaults };

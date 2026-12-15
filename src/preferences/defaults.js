@@ -1,14 +1,19 @@
 import GLib from 'gi://GLib';
 
 export default class Defaults {
+    #isRTL;
     #timeLocale = null;
+
+    constructor(isRTL) {
+        this.#isRTL = isRTL;
+    }
 
     get buttonSaturation() {
         return 100; // %
     }
 
     get buttonMenuAlignment() {
-        return 0; // % from left to right
+        return this.#isRTL ? 100 : 0; // % from left to right
     }
 
     get buttonEaseTime() {
