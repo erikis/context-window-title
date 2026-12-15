@@ -37,9 +37,10 @@ export default class ContextButton extends PanelMenu.Button {
         this._isDirty = false;
         this._isHover = false;
         this._isActuallyApps = false;
+        this._isTempFixedTitleWidth = false;
         this._focusWindow = null;
         this._focusApp = null;
-        this._updateNewInTimeout = null;
+        this._updateTitleTimeout = null;
         this._longPressTimeout = null;
         this._longPressHandled = false;
 
@@ -154,9 +155,9 @@ export default class ContextButton extends PanelMenu.Button {
 
     destroy() {
         // Remove any timeouts that might be running
-        if (this._updateNewInTimeout !== null) {
-            GLib.source_remove(this._updateNewInTimeout);
-            this._updateNewInTimeout = null;
+        if (this._updateTitleTimeout !== null) {
+            GLib.source_remove(this._updateTitleTimeout);
+            this._updateTitleTimeout = null;
         }
         if (this._longPressTimeout !== null) {
             GLib.source_remove(this._longPressTimeout);
@@ -450,6 +451,7 @@ export default class ContextButton extends PanelMenu.Button {
                             if (focusApp && focusApp !== this._focusApp) {
                                 // Force update even if the focused window hasn't changed
                                 // (e.g., LibreOffice launcher switching to Writer)
+                                this.#disconnectWindow(); // Avoid immediate update of title
                                 this.#update(true);
                             }
                         }
@@ -554,29 +556,24 @@ export default class ContextButton extends PanelMenu.Button {
 
     #updateOldOut(isQuickOut, isQuickIn) {
         // Manually unset hover state, so that the button won't blink as update is finished
-        // if the mouse pointer is then outside, due to a now smaller button. Remember current
-        // hover state (to be set to false elsewhere if the pointer leaving is detected), so it
+        // if the mouse pointer is then outside, due to a now smaller button. vfunc_enter and
+        // vfunc_leave keep track of the pointer entering/leaving the button, so that hover state
         // can be restored if the mouse pointer is still within the button as update is finished.
         // Ideally sync_hover() would work, but in GNOME 49+ it seems to have an implementation
         // which not fully handles the pointer leaving while a mouse button is pressed.
-        this._isHover = this.hover;
         this.hover = false;
 
         // If ease time is going to be zero, and the button isn't going to be hidden,
         // skip ahead in order to avoid flicker (was noticeable when switching workspaces)
-        const disconnectWindow = () => {
-            // Used for 'notify::title'
-            this._connectedWindow?.disconnectObject(this);
-            this._connectedWindow = null;
-        };
         if (isQuickOut || this._easeTime === 0) {
             if (this._focusWindow !== null || this._isContextButton) {
-                disconnectWindow();
+                this.#disconnectWindow();
                 this.#updateDo(isQuickIn);
                 return;
             }
         }
 
+        // gnome-shell #8441 workaround:
         // When switching workspaces, the workspace indicator varies in size throughout its
         // animation, causing the context button to tremble. If the the title is too long
         // and therefore ellipsized, sometimes the character from which it is ellipsized
@@ -584,121 +581,104 @@ export default class ContextButton extends PanelMenu.Button {
         // As this is slightly distracting, temporarily use a fixed width for the title.
         // Note that this can't be limited to when Main.wm._switchInProgress is true
         // because it is false when switching workspaces in the overview.
-        let isTempFixedWidth = this.#tempFixTitleWidth();
+        this.#tempFixTitleWidth();
 
         // The initial fade-out also gives time to finish pre-loading the new icon
         this.ease({
             opacity: 0,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             duration: isQuickOut ? 0 : this._easeTime,
-            onStopped: (isFinished) => {
-                if (isTempFixedWidth) {
-                    this._title.set_width(this._titleWidth);
-                }
-                disconnectWindow();
-                if (isFinished) {
-                    this.#updateDo(isQuickIn);
-                } else {
+            onStopped: () => {
+                this.#unsetTempFixTitleWidth();
+                this.#disconnectWindow();
+                if (this._isDirty) {
+                    // Start over instead of continuing with old state
+                    this._isUpdating = false;
+                    this.#update(true, true);
+                } else if (!this.mapped) {
+                    // Trigger new update when mapped again
                     this._isUpdating = false;
                     this._isDirty = true;
+                } else {
+                    this.#updateDo(isQuickIn);
                 }
             },
         });
     }
 
+    #disconnectWindow() {
+        // Used for 'notify::title'
+        this._connectedWindow?.disconnectObject(this);
+        this._connectedWindow = null;
+    }
+
     #updateDo(isQuickIn) {
-        if (this._newIcon) {
-            this._icon.destroy();
-            this._icon = this._newIcon;
-            this._newIcon = null;
-            if (this._iconSize > 0) {
-                this._icon.show();
+        this._icon.destroy();
+        this._icon = this._newIcon;
+        this._newIcon = null;
+        if (this._iconSize > 0) {
+            this._icon.show();
+        }
+        this._connectedWindow = this._focusWindow;
+        this._updateTitle(); // Might use this._connectedWindow
+
+        // If window/title functionality
+        if (this._focusWindow !== null) {
+            if (
+                this._isTitleButton &&
+                this._titleType === Values.ButtonTitleType.WINDOW
+            ) {
+                this._connectedWindow.connectObject(
+                    'notify::title',
+                    () => this._updateTitle(),
+                    GObject.ConnectFlags.AFTER,
+                    this
+                );
+            } else {
+                this._connectedWindow = null; // Connecting wasn't necessary
             }
         }
-        if (this._isDirty) {
-            this._isUpdating = false;
-            this._focusWindow = null;
-            // Start over instead of continuing with old state
-            this.#update(false, true);
-        } else {
-            this._connectedWindow = this._focusWindow;
-            this._updateTitle(); // Might use this._connectedWindow
-            // If window/title functionality
-            if (this._focusWindow !== null) {
-                if (
-                    this._isTitleButton &&
-                    this._titleType === Values.ButtonTitleType.WINDOW
-                ) {
-                    this._connectedWindow.connectObject(
-                        'notify::title',
-                        () => this._updateTitle(),
-                        GObject.ConnectFlags.AFTER,
-                        this
-                    );
-                } else {
-                    this._connectedWindow = null; // Connecting wasn't necessary
-                }
-            }
-            // If context functionality (AND not window/title functionality unless a
-            // context icon is going to be used instead of an app icon)
+
+        // If context functionality (AND not window/title functionality unless a
+        // context icon is going to be used instead of an app icon)
+        if (
+            this._isContextButton &&
+            (this._focusWindow === null ||
+                this._iconChange >= Values.ButtonIconChange.NO_APP_ICON)
+        ) {
+            this._updateContextIcon();
             if (
-                this._isContextButton &&
-                (this._focusWindow === null ||
-                    this._iconChange >= Values.ButtonIconChange.NO_APP_ICON)
+                this._iconChange !==
+                    Values.ButtonIconChange.APP_ICON_OR_STATIC &&
+                this._iconChange !== Values.ButtonIconChange.STATIC
             ) {
-                this._updateContextIcon();
-                if (
-                    this._iconChange !==
-                        Values.ButtonIconChange.APP_ICON_OR_STATIC &&
-                    this._iconChange !== Values.ButtonIconChange.STATIC
-                ) {
-                    this.#connectContext();
-                }
+                this.#connectContext();
             }
-            // If no functionality is currently possible
-            if (this._focusWindow === null && !this._isContextButton) {
-                // Set zero width instead of calling hide() because easings were
-                // skipped when in conjunction with workspace switch
-                this.set({ can_focus: false, width: 0 });
-                if (this._isHover) {
-                    this.hover = true;
-                }
-                this._isUpdating = false;
-                return;
-            } else if (!this.can_focus) {
-                this.set({
-                    can_focus: true,
-                    width: -1, // Restore after using zero width to hide (see above)
-                    min_width: this._minimumWidth > 0 ? this._minimumWidth : 1,
-                    min_width_set: this._minimumWidth > 0,
-                });
-            }
+        }
+
+        // If no functionality is currently possible
+        if (this._focusWindow === null && !this._isContextButton) {
+            // Set zero width instead of calling hide() because easings were
+            // skipped when in conjunction with workspace switch
+            this.set({ can_focus: false, width: 0 });
             if (this._isHover) {
                 this.hover = true;
             }
-            // Give a moment for widths to be calculated
-            const removeUpdateNewInTimeout = () => {
-                if (this._updateNewInTimeout !== null) {
-                    GLib.source_remove(this._updateNewInTimeout);
-                    this._updateNewInTimeout = null;
-                }
-            };
-            removeUpdateNewInTimeout();
-            this._updateNewInTimeout = GLib.timeout_add(
-                GLib.PRIORITY_DEFAULT,
-                0,
-                () => {
-                    removeUpdateNewInTimeout();
-                    if (this.mapped) {
-                        this.#updateNewIn(isQuickIn);
-                    } else {
-                        this._isUpdating = false;
-                        this._isDirty = true;
-                    }
-                    return GLib.SOURCE_REMOVE;
-                }
-            );
+            this._isUpdating = false;
+            return;
+        } else if (!this.can_focus) {
+            this.set({
+                can_focus: true,
+                width: -1, // Restore after using zero width to hide (see above)
+                min_width: this._minimumWidth > 0 ? this._minimumWidth : 1,
+                min_width_set: this._minimumWidth > 0,
+            });
         }
+
+        if (this._isHover) {
+            this.hover = true;
+        }
+        this.#updateNewIn(isQuickIn);
     }
 
     #connectContext() {
@@ -732,22 +712,17 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     #updateNewIn(isQuickIn) {
-        let isTempFixedWidth = this.#tempFixTitleWidth();
+        this.#tempFixTitleWidth();
         this.ease({
             opacity: 255,
             duration: isQuickIn ? 0 : this._easeTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onStopped: (isFinished) => {
-                if (isTempFixedWidth) {
-                    this._title.set_width(this._titleWidth);
-                }
+            onStopped: () => {
+                this.#unsetTempFixTitleWidth();
                 this._isUpdating = false;
-                if (isFinished) {
-                    if (this._isDirty) {
-                        // Start another update if the state has become stale
-                        this.#update();
-                    }
-                } else {
+                if (this._isDirty) {
+                    this.#update(true);
+                } else if (!this.mapped) {
                     this._isDirty = true;
                 }
             },
@@ -755,6 +730,9 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     #tempFixTitleWidth() {
+        if (this._isTempFixedTitleWidth) {
+            return;
+        }
         if (this._titleWidth < 0) {
             let titleWidth = this._title.get_width();
             let preferredWidth = this._title.get_preferred_width(
@@ -762,10 +740,18 @@ export default class ContextButton extends PanelMenu.Button {
             )[1];
             if (preferredWidth > titleWidth) {
                 this._title.set_width(titleWidth);
-                return true;
+                this._isTempFixedTitleWidth = true;
+                return;
             }
         }
-        return false;
+        this._isTempFixedTitleWidth = false;
+    }
+
+    #unsetTempFixTitleWidth() {
+        if (this._isTempFixedTitleWidth) {
+            this._title.set_width(this._titleWidth);
+            this._isTempFixedTitleWidth = false;
+        }
     }
 
     _updateTitle() {
@@ -798,6 +784,26 @@ export default class ContextButton extends PanelMenu.Button {
             // as indication that there is an app menu
             this.accessible_name = this._focusApp?.get_name() || '';
         }
+
+        // Give a moment for widths to be calculated
+        const removeUpdateTitleTimeout = () => {
+            if (this._updateTitleTimeout !== null) {
+                GLib.source_remove(this._updateTitleTimeout);
+                this._updateTitleTimeout = null;
+            }
+        };
+        removeUpdateTitleTimeout();
+        this._updateTitleTimeout = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            0,
+            () => {
+                removeUpdateTitleTimeout();
+                if (this._isUpdating && this.mapped) {
+                    this.#tempFixTitleWidth();
+                }
+                return GLib.SOURCE_REMOVE;
+            }
+        );
     }
 
     _updateContextIcon() {
