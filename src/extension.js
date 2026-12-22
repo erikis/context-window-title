@@ -35,6 +35,10 @@ import ContextButton from './widgets/contextButton.js';
 import Defaults from './preferences/defaults.js';
 import LockMessage from './widgets/lockMessage.js';
 import NameIndicator from './widgets/nameIndicator.js';
+import {
+    execHideTitlebars,
+    execUnhideTitlebars,
+} from './patches/execCommand.js';
 import * as Values from './preferences/values.js';
 
 const NAME = 'ContextWindowTitle ContextExtension'; // Used for console log
@@ -55,6 +59,7 @@ export default class ContextExtension extends Extension {
     #isOverridingOverlay = false;
     #overrideOverlayConfig = null;
     #isInterceptingOverview = false;
+    #isHidingTitlebars = false;
     #clockLabel = null;
     #originalClockDisplay = null;
     #nameIndicator = null;
@@ -117,6 +122,7 @@ export default class ContextExtension extends Extension {
 
         this.#unpatchAppMenu();
         this.#unoverrideOverlay();
+        this.#unhideTitlebars();
         this.#contextButton?.destroy();
         this.#contextButton = null;
 
@@ -304,9 +310,10 @@ export default class ContextExtension extends Extension {
         // button isn't actually instantiated due to no enabled functionality
         this.#onSettingsContextAppMenus({ isButtonActivated });
 
-        // Likewise, the overlay key can be handled even without context functionality
-        // (or any functionality) enabled
+        // Likewise, the overlay key can be handled and title bars hidden
+        // even without context functionality (or any functionality) enabled
         this.#onSettingsContextOverlay({ isButtonActivated });
+        this.#onSettingsContextHideTitlebars({ isButtonActivated });
     }
 
     // Break up into multiple, chained functions for readability, isolation,
@@ -881,6 +888,48 @@ export default class ContextExtension extends Extension {
             });
             this.#overrideOverlayConfig = null;
             this.#isOverridingOverlay = false;
+        }
+    }
+
+    #onSettingsContextHideTitlebars({ isButtonActivated }) {
+        if (
+            isButtonActivated &&
+            this.#settings.get_boolean('button-hide-titlebars')
+        ) {
+            if (!this.#isHidingTitlebars) {
+                try {
+                    let status = execHideTitlebars();
+                    if (status === 67) {
+                        // Outdated/modified/duplicated line(s) found
+                        execUnhideTitlebars();
+                        execHideTitlebars();
+                    }
+                } catch (ex) {
+                    this._log(
+                        console.error,
+                        `${NAME} contextButton execHideTitlebars`,
+                        ex
+                    );
+                }
+                this.#isHidingTitlebars = true;
+            }
+        } else if (this.#isHidingTitlebars) {
+            this.#unhideTitlebars();
+        }
+    }
+
+    #unhideTitlebars() {
+        if (this.#isHidingTitlebars) {
+            try {
+                execUnhideTitlebars();
+            } catch (ex) {
+                this._log(
+                    console.error,
+                    `${NAME} contextButton execUnhideTitlebars`,
+                    ex
+                );
+            }
+            this.#isHidingTitlebars = false;
         }
     }
 
