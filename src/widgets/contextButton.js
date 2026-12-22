@@ -154,6 +154,9 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     destroy() {
+        // Cancel any ongoing update so that it's stopped gracefully
+        this._isUpdating = false;
+
         // Remove any timeouts that might be running
         if (this._updateTitleTimeout !== null) {
             GLib.source_remove(this._updateTitleTimeout);
@@ -393,6 +396,12 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     _update() {
+        // After settings have changed, don't wait for an existing update to finish first
+        if (this._isUpdating) {
+            this._isUpdating = false;
+            this.remove_all_transitions();
+        }
+
         if (this._isWindowButton || this._isTitleButton) {
             if (!this._connectedDisplay) {
                 this._connectedDisplay = global.display;
@@ -467,6 +476,7 @@ export default class ContextButton extends PanelMenu.Button {
             this._connectedTracker?.disconnectObject(this);
             this._connectedTracker = null;
         }
+
         this.#update(true, true, true);
     }
 
@@ -501,35 +511,29 @@ export default class ContextButton extends PanelMenu.Button {
             this._isWindowButton || this._isTitleButton ? focusWindow : null;
 
         this._windowMenu?.removeAll();
-        if (this.#updatePrepare(isInit)) {
-            if (this.mapped) {
-                this._isUpdating = true;
-                this.#updateOldOut(isQuickOut, isQuickIn);
-            } else {
-                // Don't continue the update yet if the button is unmapped, probably
-                // because the panel is hidden (e.g., by the Hide Top Bar extension)
-                this._isDirty = true;
-            }
+        this.#updatePrepare();
+        if (this.mapped) {
+            this._isUpdating = true;
+            this.#updateOldOut(isQuickOut, isQuickIn);
+        } else {
+            // Don't continue the update yet if the button is unmapped, probably
+            // because the panel is hidden (e.g., by the Hide Top Bar extension)
+            this._isDirty = true;
         }
     }
 
-    #updatePrepare(isInit) {
-        if (isInit || this._isWindowButton || this._isTitleButton) {
-            this._newIcon?.destroy();
-            this._newIcon = new St.Icon({
-                fallback_gicon: this._fallbackIcon,
-                icon_size: this._iconSize,
-                style: this._isSymbolic ? '-st-icon-style: symbolic' : null,
-            });
-            this._newIcon.hide();
-            this._box.insert_child_at_index(this._newIcon, 0);
-        } else {
-            this._newIcon = null;
-        }
+    #updatePrepare() {
+        this._newIcon?.destroy();
+        this._newIcon = new St.Icon({
+            fallback_gicon: this._fallbackIcon,
+            icon_size: this._iconSize,
+            style: this._isSymbolic ? '-st-icon-style: symbolic' : null,
+        });
+        this._newIcon.hide();
+        this._box.insert_child_at_index(this._newIcon, 0);
 
         let focusApp = null;
         if (this._focusWindow !== null) {
-            // _newIcon has been set because _isWindowButton || _isTitleButton
             focusApp = Shell.WindowTracker.get_default().get_window_app(
                 this._focusWindow
             );
@@ -550,8 +554,6 @@ export default class ContextButton extends PanelMenu.Button {
         }
         this._appMenu?.setApp(focusApp);
         this._focusApp = focusApp;
-
-        return this._newIcon !== null;
     }
 
     #updateOldOut(isQuickOut, isQuickIn) {
@@ -567,8 +569,9 @@ export default class ContextButton extends PanelMenu.Button {
         // skip ahead in order to avoid flicker (was noticeable when switching workspaces)
         if (isQuickOut || this._easeTime === 0) {
             if (this._focusWindow !== null || this._isContextButton) {
+                this.#unsetTempFixTitleWidth(); // In case left over from a cancelled update
                 this.#disconnectWindow();
-                this.#updateDo(isQuickIn);
+                this.#updateNewIn(isQuickIn);
                 return;
             }
         }
@@ -589,6 +592,9 @@ export default class ContextButton extends PanelMenu.Button {
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             duration: isQuickOut ? 0 : this._easeTime,
             onStopped: () => {
+                if (!this._isUpdating) {
+                    return; // Cancelled
+                }
                 this.#unsetTempFixTitleWidth();
                 this.#disconnectWindow();
                 if (this._isDirty) {
@@ -600,7 +606,7 @@ export default class ContextButton extends PanelMenu.Button {
                     this._isUpdating = false;
                     this._isDirty = true;
                 } else {
-                    this.#updateDo(isQuickIn);
+                    this.#updateNewIn(isQuickIn);
                 }
             },
         });
@@ -612,7 +618,7 @@ export default class ContextButton extends PanelMenu.Button {
         this._connectedWindow = null;
     }
 
-    #updateDo(isQuickIn) {
+    #updateNewIn(isQuickIn) {
         this._icon.destroy();
         this._icon = this._newIcon;
         this._newIcon = null;
@@ -678,7 +684,23 @@ export default class ContextButton extends PanelMenu.Button {
         if (this._isHover) {
             this.hover = true;
         }
-        this.#updateNewIn(isQuickIn);
+        this.ease({
+            opacity: 255,
+            duration: isQuickIn ? 0 : this._easeTime,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => {
+                if (!this._isUpdating) {
+                    return; // Cancelled
+                }
+                this.#unsetTempFixTitleWidth(); // If it was set by _updateTitle()
+                this._isUpdating = false;
+                if (this._isDirty) {
+                    this.#update(true);
+                } else if (!this.mapped) {
+                    this._isDirty = true;
+                }
+            },
+        });
     }
 
     #connectContext() {
@@ -709,24 +731,6 @@ export default class ContextButton extends PanelMenu.Button {
                 this
             );
         }
-    }
-
-    #updateNewIn(isQuickIn) {
-        this.#tempFixTitleWidth();
-        this.ease({
-            opacity: 255,
-            duration: isQuickIn ? 0 : this._easeTime,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onStopped: () => {
-                this.#unsetTempFixTitleWidth();
-                this._isUpdating = false;
-                if (this._isDirty) {
-                    this.#update(true);
-                } else if (!this.mapped) {
-                    this._isDirty = true;
-                }
-            },
-        });
     }
 
     #tempFixTitleWidth() {
@@ -773,7 +777,7 @@ export default class ContextButton extends PanelMenu.Button {
             this._title.set_text(title);
             this.accessible_name = title;
         } else {
-            this._title.set_text('');
+            this._title.set_text((title = ''));
 
             // Hide the padding if the title width is dynamic
             if (this._titleWidth < 0) {
@@ -793,6 +797,9 @@ export default class ContextButton extends PanelMenu.Button {
             }
         };
         removeUpdateTitleTimeout();
+        if (!title) {
+            return; // Skip checking widths of empty titles
+        }
         this._updateTitleTimeout = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
             0,
