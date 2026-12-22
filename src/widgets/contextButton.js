@@ -154,6 +154,9 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     destroy() {
+        // Cancel any ongoing update so that it's stopped gracefully
+        this._isUpdating = false;
+
         // Remove any timeouts that might be running
         if (this._updateTitleTimeout !== null) {
             GLib.source_remove(this._updateTitleTimeout);
@@ -393,6 +396,12 @@ export default class ContextButton extends PanelMenu.Button {
     }
 
     _update() {
+        // After settings have changed, don't wait for an existing update to finish first
+        if (this._isUpdating) {
+            this._isUpdating = false;
+            this.remove_all_transitions();
+        }
+
         if (this._isWindowButton || this._isTitleButton) {
             if (!this._connectedDisplay) {
                 this._connectedDisplay = global.display;
@@ -467,6 +476,7 @@ export default class ContextButton extends PanelMenu.Button {
             this._connectedTracker?.disconnectObject(this);
             this._connectedTracker = null;
         }
+
         this.#update(true, true, true);
     }
 
@@ -559,6 +569,7 @@ export default class ContextButton extends PanelMenu.Button {
         // skip ahead in order to avoid flicker (was noticeable when switching workspaces)
         if (isQuickOut || this._easeTime === 0) {
             if (this._focusWindow !== null || this._isContextButton) {
+                this.#unsetTempFixTitleWidth(); // In case left over from a cancelled update
                 this.#disconnectWindow();
                 this.#updateNewIn(isQuickIn);
                 return;
@@ -581,6 +592,9 @@ export default class ContextButton extends PanelMenu.Button {
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             duration: isQuickOut ? 0 : this._easeTime,
             onStopped: () => {
+                if (!this._isUpdating) {
+                    return; // Cancelled
+                }
                 this.#unsetTempFixTitleWidth();
                 this.#disconnectWindow();
                 if (this._isDirty) {
@@ -675,6 +689,9 @@ export default class ContextButton extends PanelMenu.Button {
             duration: isQuickIn ? 0 : this._easeTime,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onStopped: () => {
+                if (!this._isUpdating) {
+                    return; // Cancelled
+                }
                 this.#unsetTempFixTitleWidth(); // If it was set by _updateTitle()
                 this._isUpdating = false;
                 if (this._isDirty) {
