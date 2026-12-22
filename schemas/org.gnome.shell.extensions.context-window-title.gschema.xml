@@ -87,6 +87,11 @@
       <description>Whether to override the overlay key handler</description>
       <default>false</default>
     </key>
+    <key name="button-hide-titlebars" type="b">
+      <summary>Button hide titlebars</summary>
+      <description>Whether to hide titlebars of maximized/tiled windows</description>
+      <default>false</default>
+    </key>
     <key name="button-toggle-windows" type="b">
       <summary>Button toggle windows</summary>
       <description>Whether to include toggling to windows</description>
