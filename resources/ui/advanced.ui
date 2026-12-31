@@ -276,6 +276,19 @@
         </child>
         
         <child>
+          <object class="AdwActionRow" id="button_hide_titlebars_row">
+            <property name="title" translatable="yes">Maximize/Tile without Title Bars</property>
+            <property name="subtitle" translatable="yes">GTK only; header bars stay (adds a line to !FILE!)</property>
+            <property name="activatable-widget">button_hide_titlebars</property>
+            <child>
+              <object class="GtkSwitch" id="button_hide_titlebars">
+                <property name="valign">center</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        
+        <child>
           <object class="AdwExpanderRow">
             <property name="title" translatable="yes">Behavior</property>
             <property name="subtitle" translatable="yes">Change what the button does</property>

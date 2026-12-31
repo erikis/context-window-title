@@ -35,6 +35,8 @@ export default class AdvancedPreferences extends Adw.PreferencesPage {
                     'button_menu_keybinding',
                     'button_menu_keybinding_shortcut',
                     'button_override_overlay',
+                    'button_hide_titlebars',
+                    'button_hide_titlebars_row',
                     'button_toggle_windows',
                     'button_toggle_desktop',
                     'button_scroll_overview',
@@ -333,6 +335,18 @@ export default class AdvancedPreferences extends Adw.PreferencesPage {
             Gio.SettingsBindFlags.DEFAULT
         );
 
+        this._button_hide_titlebars_row.set_subtitle(
+            this._button_hide_titlebars_row
+                .get_subtitle()
+                .replace('!FILE!', '~/.config/gtk-{3,4}.0/gtk.css')
+        );
+        settings.bind(
+            'button-hide-titlebars',
+            this._button_hide_titlebars,
+            'active',
+            Gio.SettingsBindFlags.DEFAULT
+        );
+
         settings.bind(
             'button-toggle-windows',
             this._button_toggle_windows,
@@ -603,6 +617,7 @@ export default class AdvancedPreferences extends Adw.PreferencesPage {
             'button-title-type',
             'context-window-title-menu-keybinding',
             'button-override-overlay',
+            'button-hide-titlebars',
             'button-toggle-windows',
             'button-toggle-desktop',
             'button-scroll-overview',

@@ -12,6 +12,7 @@ build: clean
 	  --extra-source=../resources/ui \
 	  --extra-source=../resources/icons \
 	  --extra-source=./widgets \
+	  --extra-source=./patches \
 	  --extra-source=./preferences \
 	  --podir=../po \
 	  -o ../build
